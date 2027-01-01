@@ -75,3 +75,7 @@ video.past-meeting-player { aspect-ratio: 16 / 9; object-fit: contain; }
 .past-meeting-text p, .past-meeting-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 .past-meetings-page :is(button, input, textarea, summary):focus-visible { outline: 3px solid #9571cf; outline-offset: 3px; }
 @media (max-width: 760px) { .past-meetings-page { padding: 24px 16px 40px; } .past-meetings-header { align-items: flex-start; } .past-meetings-header-icon { width: 48px; height: 48px; } .past-meetings-layout { grid-template-columns: 1fr; } .past-meeting-detail { min-height: 0; } }
+.past-meeting-detail-skeleton { display: grid; gap: 16px; padding: 28px; }
+.past-meeting-skeleton-title { width: 55%; height: 26px; }
+.past-meeting-skeleton-short { width: 36%; }
+.past-meeting-skeleton-player { height: 170px; margin-top: 14px; }

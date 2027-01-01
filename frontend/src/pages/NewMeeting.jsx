@@ -4,6 +4,7 @@ import Dropdown from '../components/Dropdown.jsx'
 import MeetingMinutes, { MeetingMinutesEditor } from '../components/MeetingMinutes.jsx'
 import { useAuth } from '../context/AuthContext.jsx'
 import { Link } from 'react-router-dom'
+import { SkeletonBlock } from '../components/PageSkeleton.jsx'
 import './NewMeeting.css'
 
 function MeetingIcon({ name }) {
@@ -44,6 +45,7 @@ function currentLocalDate() {
 export default function NewMeeting() {
   const { token } = useAuth()
   const [projects, setProjects] = useState([])
+  const [projectsLoading, setProjectsLoading] = useState(true)
   const [title, setTitle] = useState('')
   const [projectId, setProjectId] = useState('')
   const [meetingDate, setMeetingDate] = useState(currentLocalDate)
@@ -73,7 +75,13 @@ export default function NewMeeting() {
   const activeFile = sourceMode === 'record' ? recordedFile : sourceMode === 'upload' ? file : null
 
   useEffect(() => {
-    api.listProjects(token).then(setProjects).catch((err) => setError(err.message))
+    let active = true
+    setProjectsLoading(true)
+    api.listProjects(token)
+      .then((list) => { if (active) setProjects(list) })
+      .catch((err) => { if (active) setError(err.message) })
+      .finally(() => { if (active) setProjectsLoading(false) })
+    return () => { active = false }
   }, [token])
 
   useEffect(() => {
@@ -265,13 +273,16 @@ export default function NewMeeting() {
     setError(null)
     setMessage(null)
     setMinutesDraft(null)
+    setMeetingResult(null)
     setSubmitting(true)
     try {
       const result = activeFile
         ? await api.analyzeMeetingFile(token, { title, project_id: projectId, file: activeFile, duration: sourceMode === 'record' ? recordingSeconds : null, meeting_date: meetingDate, location })
         : await api.analyzeMeeting(token, { title, project_id: Number(projectId), transcript, meeting_date: meetingDate, location: location || null })
-      const detail = await api.meetingDetail(token, result.meeting_id)
-      const projectDetail = await api.projectDetail(token, projectId)
+      const [detail, projectDetail] = await Promise.all([
+        api.meetingDetail(token, result.meeting_id),
+        api.projectDetail(token, projectId),
+      ])
       setProjectMembers(projectDetail.members)
       setMeetingResult(detail)
       setMessage('Meeting analyzed. Your summary and next steps are ready to review below.')
@@ -311,7 +322,7 @@ export default function NewMeeting() {
               <div className="meeting-section-heading"><span className="meeting-step">01</span><div><p>SET THE SCENE</p><h2 id="meeting-details-heading">Meeting details</h2></div></div>
               <div className="meeting-details-fields">
                 <div><label htmlFor="meeting-title">Meeting title</label><input id="meeting-title" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Weekly product sync" required /></div>
-                <div><label htmlFor="meeting-project">Project</label><Dropdown searchable menuLabel="Projects" id="meeting-project" value={projectId} onChange={(event) => setProjectId(event.target.value)} required><option value="">Select a project...</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Dropdown></div>
+                <div><label htmlFor="meeting-project">Project</label>{projectsLoading ? <div role="status" aria-label="Loading projects"><SkeletonBlock className="meeting-project-skeleton" /></div> : <Dropdown searchable menuLabel="Projects" id="meeting-project" value={projectId} onChange={(event) => setProjectId(event.target.value)} required><option value="">Select a project...</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</Dropdown>}</div>
                 <div><label htmlFor="meeting-date">Meeting date</label><input id="meeting-date" type="date" value={meetingDate} onChange={(event) => setMeetingDate(event.target.value)} required /></div>
                 <div><label htmlFor="meeting-location">Location</label><Dropdown menuLabel="Meeting rooms" id="meeting-location" value={location} onChange={(event) => setLocation(event.target.value)}><option value="">Not specified</option><option>Meeting Room 1</option><option>Meeting Room 2</option><option>Meeting Room 3</option></Dropdown></div>
               </div>
@@ -329,7 +340,7 @@ export default function NewMeeting() {
               {sourceMode === 'upload' && <div className="meeting-upload-panel"><span className="meeting-input-icon"><MeetingIcon name="upload" /></span><h3>{file ? 'Your file is ready' : 'Bring your conversation along'}</h3><p>Choose a transcript, PDF, or audio/video recording.</p><label className="meeting-button is-secondary meeting-file-label" htmlFor="meeting-file"><MeetingIcon name="upload" />{file ? 'Choose another file' : 'Choose a file'}<input ref={fileInputRef} id="meeting-file" type="file" accept=".txt,.pdf,.mp3,.wav,.m4a,.ogg,.aac,.aiff,.flac,.mp4,.mov,.avi,.mkv" onChange={(event) => { if (event.target.files[0]) selectUploadFile(event.target.files[0]) }} /></label>{file && <div className="meeting-file-selected"><MeetingIcon name="text" /><span>{file.name}<small>{(file.size / 1024 / 1024).toFixed(2)} MB</small></span><button type="button" className="meeting-remove-file" aria-label="Remove selected file" onClick={removeUploadFile}><MeetingIcon name="close" /></button></div>}{uploadedPreviewUrl && <div className="meeting-upload-preview"><p className="meeting-field-note">Preview before analyzing</p>{isVideoFile(file) ? <video controls src={uploadedPreviewUrl} aria-label="Uploaded meeting recording preview" /> : <audio controls src={uploadedPreviewUrl} aria-label="Uploaded meeting audio preview" />}</div>}<p className="meeting-file-types">TXT, PDF, MP3, WAV, M4A, OGG, AAC, AIFF, FLAC, MP4, MOV, AVI, MKV</p></div>}
               {sourceMode === 'record' && <div className={`meeting-record-panel${isRecording ? ' is-recording' : ''}`}><span className="meeting-input-icon"><MeetingIcon name="mic" /></span><h3>{isRecording ? 'Listening to your meeting' : recordedUrl ? 'Ready when you are' : 'Stay in the conversation'}</h3><p>{recordedUrl && !isRecording ? 'Listen back, then analyze your recording.' : 'Record your meeting using your microphone.'}</p><div className="meeting-record-time">{formatSeconds(recordingSeconds)}</div>{!isRecording && !recordedUrl && <button type="button" className="meeting-button" disabled={startingRecording} onClick={startRecording}><MeetingIcon name="mic" />{startingRecording ? 'Connecting microphone...' : 'Start recording'}</button>}{isRecording && <><p className="meeting-recording-status" role="status"><span />Recording in progress</p><button type="button" className="meeting-button is-secondary" onClick={stopRecording}><MeetingIcon name="stop" />Stop recording</button></>}{!isRecording && recordedUrl && <div className="meeting-record-preview"><audio controls src={recordedUrl} aria-label="Meeting recording preview" /><button type="button" className="meeting-button is-secondary" onClick={discardRecording}><MeetingIcon name="close" />Discard recording</button></div>}</div>}
             </section>
-            <footer className="meeting-form-footer"><p>{submitting ? 'Finding the key moments and next steps...' : 'Ready to turn this meeting into momentum?'}</p><button type="submit" className="meeting-button" disabled={submitting || isRecording || startingRecording || (sourceMode !== 'text' && !activeFile)}><MeetingIcon name="sparkle" />{submitting ? 'Analyzing...' : 'Analyze meeting'}{!submitting && <MeetingIcon name="arrow" />}</button></footer>
+            <footer className="meeting-form-footer"><p>{submitting ? 'Finding the key moments and next steps...' : 'Ready to turn this meeting into momentum?'}</p><button type="submit" className="meeting-button" disabled={submitting || projectsLoading || isRecording || startingRecording || (sourceMode !== 'text' && !activeFile)}><MeetingIcon name="sparkle" />{submitting ? 'Analyzing...' : 'Analyze meeting'}{!submitting && <MeetingIcon name="arrow" />}</button></footer>
           </fieldset>
         </form>
         <aside className="meeting-guide" aria-labelledby="meeting-guide-heading">
@@ -340,6 +351,12 @@ export default function NewMeeting() {
           <Link to="/projects" className="meeting-project-link">Need a project first? <MeetingIcon name="arrow" /></Link>
         </aside>
       </div>
+      {submitting && <section className="meeting-results meeting-analysis-skeleton" role="status" aria-label="Analyzing meeting">
+        <SkeletonBlock className="meeting-analysis-title" />
+        <SkeletonBlock /><SkeletonBlock className="meeting-analysis-short" />
+        <SkeletonBlock className="meeting-analysis-card" />
+        <SkeletonBlock className="meeting-analysis-card" />
+      </section>}
       {meetingResult && (
         <section className="meeting-results" aria-labelledby="meeting-results-heading">
           <div className="meeting-section-heading"><span className="meeting-step"><MeetingIcon name="check" /></span><div><p>THE CONVERSATION, CONNECTED</p><h2 id="meeting-results-heading">{meetingResult.meeting.title}</h2></div></div>

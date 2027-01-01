@@ -77,6 +77,11 @@ def respond_to_followup(followup_id: int, body: FollowupResponse, user=Depends(g
     return {"ok": True}
 
 
+@router.get("/followups")
+def manager_followups(user=Depends(require_pm)):
+    return [dict(row) for row in db.get_manager_followups()]
+
+
 @router.get("/{item_id}/followups")
 def list_followups(item_id: int, user=Depends(require_pm)):
     _get_accessible_item(item_id, user)

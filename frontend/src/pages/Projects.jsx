@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import EmployeePicker from '../components/EmployeePicker.jsx'
+import { SkeletonList } from '../components/PageSkeleton.jsx'
 import './Projects.css'
 
 function ProjectIcon({ name, className = '' }) {
@@ -38,6 +39,7 @@ export default function Projects() {
   const [selected, setSelected] = useState(null)
   const [addUserId, setAddUserId] = useState('')
   const [loading, setLoading] = useState(true)
+  const [employeesLoading, setEmployeesLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [openingId, setOpeningId] = useState(null)
   const [adding, setAdding] = useState(false)
@@ -55,23 +57,17 @@ export default function Projects() {
 
   useEffect(() => {
     let active = true
-
-    async function loadPage() {
-      setLoading(true)
-      setError(null)
-      const [projectResult, employeeResult] = await Promise.allSettled([
-          api.listProjects(token),
-          api.employees(token),
-      ])
-      if (!active) return
-      if (projectResult.status === 'fulfilled') setProjects(projectResult.value)
-      if (employeeResult.status === 'fulfilled') setEmployees(employeeResult.value)
-      const failedRequest = projectResult.status === 'rejected' ? projectResult : employeeResult.status === 'rejected' ? employeeResult : null
-      if (failedRequest) setError(failedRequest.reason.message)
-      setLoading(false)
-    }
-
-    loadPage()
+    setLoading(true)
+    setEmployeesLoading(true)
+    setError(null)
+    api.listProjects(token)
+      .then((list) => { if (active) setProjects(list) })
+      .catch((err) => { if (active) setError(err.message) })
+      .finally(() => { if (active) setLoading(false) })
+    api.employees(token)
+      .then((list) => { if (active) setEmployees(list) })
+      .catch((err) => { if (active) setError(err.message) })
+      .finally(() => { if (active) setEmployeesLoading(false) })
     return () => { active = false }
   }, [token])
 
@@ -176,7 +172,7 @@ export default function Projects() {
         <div className="projects-overview" aria-label="Projects overview">
           <div><span className="projects-overview-icon"><ProjectIcon name="folder" /></span><strong>{projects.length}</strong><small>{projects.length === 1 ? 'Project' : 'Projects'}</small></div>
           <i />
-          <div><span className="projects-overview-icon people"><ProjectIcon name="people" /></span><strong>{employees.length}</strong><small>People available</small></div>
+          <div><span className="projects-overview-icon people"><ProjectIcon name="people" /></span><strong>{employeesLoading ? '…' : employees.length}</strong><small>People available</small></div>
         </div>
       </header>
 
@@ -212,7 +208,7 @@ export default function Projects() {
           </div>
 
           <div className="project-list" aria-live="polite">
-            {loading && <div className="project-loading" role="status"><span /><span /><span /><p>Gathering your projects…</p></div>}
+            {loading && <SkeletonList label="Loading your projects" />}
             {!loading && projects.map((project, index) => {
               const isSelected = selected?.project.id === project.id
               const isOpening = openingId === project.id
@@ -281,7 +277,7 @@ export default function Projects() {
               <form className="project-add-member" onSubmit={handleAddMember}>
                 <label htmlFor="project-member-select">Add a team member</label>
                 <div>
-                  <EmployeePicker key={selected.project.id} id="project-member-select" employees={availableEmployees} value={addUserId} onChange={setAddUserId} disabled={availableEmployees.length === 0 || adding} />
+                  <EmployeePicker key={selected.project.id} id="project-member-select" employees={availableEmployees} value={addUserId} onChange={setAddUserId} disabled={employeesLoading || availableEmployees.length === 0 || adding} />
                   <button className="project-add-member-button" type="submit" disabled={!addUserId || adding}><ProjectIcon name="plus" />{adding ? 'Adding…' : 'Add to team'}</button>
                 </div>
               </form>

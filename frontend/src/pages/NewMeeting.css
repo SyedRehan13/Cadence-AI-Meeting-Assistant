@@ -157,3 +157,8 @@
 @media (prefers-reduced-motion: reduce) {
   .new-meeting-page :is(button, input, select, textarea) { transition: none; }
 }
+.meeting-project-skeleton { height: 44px; border-radius: 10px; }
+.meeting-analysis-skeleton { display: grid; gap: 16px; }
+.meeting-analysis-title { width: min(300px, 70%); height: 28px; }
+.meeting-analysis-short { width: 58%; }
+.meeting-analysis-card { height: 76px; }

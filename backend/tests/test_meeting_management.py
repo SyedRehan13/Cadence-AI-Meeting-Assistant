@@ -37,6 +37,16 @@ class MeetingManagementTests(unittest.TestCase):
         self.client = TestClient(app)
         self.payload = dict(title='Updated', summary='New summary', transcript='New transcript', decisions=['New decision'], questions=[])
 
+    def test_list_only_returns_fields_needed_for_meeting_cards(self):
+        response = self.client.get('/meetings')
+        self.assertEqual(response.status_code, 200)
+        meeting = next(row for row in response.json() if row['id'] == self.meeting)
+        self.assertEqual(meeting['title'], 'Before')
+        self.assertEqual(meeting['recording_storage_path'], 'meetings/test.mp3')
+        self.assertNotIn('transcript', meeting)
+        self.assertNotIn('meeting_minutes', meeting)
+        self.assertNotIn('summary', meeting)
+
     def test_edit_preserves_tasks_and_recording(self):
         response = self.client.patch(f'/meetings/{self.meeting}', json=self.payload)
         self.assertEqual(response.status_code, 200)

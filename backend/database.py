@@ -3,12 +3,15 @@
 import os
 import json
 import sqlite3
+import atexit
 from pathlib import Path
+from threading import Lock
 from uuid import uuid4
 from datetime import datetime, date
 from contextlib import contextmanager
 
 import psycopg
+from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 from dotenv import load_dotenv
 
@@ -17,6 +20,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 # Tests explicitly supply a temporary SQLite path. Normal startup requires Supabase.
 DB_PATH = None
 INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
+_pool = None
+_pool_lock = Lock()
 
 
 class _SQLiteConnection:
@@ -34,10 +39,7 @@ def get_conn():
     if DATABASE_URL:
         if not DATABASE_URL.startswith(("postgresql://", "postgres://")):
             raise ValueError("DATABASE_URL must be a PostgreSQL connection URL")
-        with psycopg.connect(
-            DATABASE_URL, row_factory=dict_row, connect_timeout=10,
-            sslmode="require", prepare_threshold=None,
-        ) as conn:
+        with _get_postgres_pool().connection() as conn:
             yield conn
         return
 
@@ -54,6 +56,39 @@ def get_conn():
         raise
     finally:
         conn.close()
+
+
+def _get_postgres_pool():
+    """Reuse a bounded set of connections across requests in this API process."""
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = ConnectionPool(
+                    conninfo=DATABASE_URL,
+                    min_size=1,
+                    max_size=4,
+                    timeout=15,
+                    kwargs={
+                        "row_factory": dict_row,
+                        "connect_timeout": 10,
+                        "sslmode": "require",
+                        "prepare_threshold": None,
+                    },
+                    open=True,
+                )
+    return _pool
+
+
+def close_pool():
+    global _pool
+    with _pool_lock:
+        pool, _pool = _pool, None
+    if pool is not None:
+        pool.close()
+
+
+atexit.register(close_pool)
 
 
 def _column_names(conn, table):
@@ -308,26 +343,29 @@ def update_user_profile(user_id: int, name: str, email: str, job_title: str, dep
 def get_user_team_details(user_id: int, role: str):
     with get_conn() as conn:
         if role == "pm":
-            teams = conn.execute("SELECT id, name FROM projects WHERE created_by=%s ORDER BY name", (user_id,)).fetchall()
-            count = conn.execute(
-                """SELECT COUNT(DISTINCT u.id) AS count FROM project_members m
-                   JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.user_id
-                   WHERE p.created_by=%s AND u.role='employee' AND u.deleted_at IS NULL""", (user_id,),
-            ).fetchone()["count"]
-            managers = []
-        else:
-            teams = conn.execute(
-                """SELECT p.id, p.name FROM projects p JOIN project_members m ON m.project_id=p.id
-                   WHERE m.user_id=%s ORDER BY p.name""", (user_id,),
+            rows = conn.execute(
+                """SELECT p.id AS project_id, p.name AS project_name, u.id AS member_id
+                   FROM projects p
+                   LEFT JOIN project_members m ON m.project_id=p.id
+                   LEFT JOIN users u ON u.id=m.user_id AND u.role='employee' AND u.deleted_at IS NULL
+                   WHERE p.created_by=%s ORDER BY p.name""", (user_id,),
             ).fetchall()
-            managers = conn.execute(
-                """SELECT DISTINCT u.id, u.name FROM users u JOIN projects p ON p.created_by=u.id
-                   JOIN project_members m ON m.project_id=p.id
-                   WHERE m.user_id=%s AND u.role='pm' AND u.deleted_at IS NULL ORDER BY u.name""", (user_id,),
-            ).fetchall()
-            count = None
-        return {"project_teams": [dict(row) for row in teams], "team_member_count": count,
-                "reporting_managers": [dict(row) for row in managers]}
+            teams = {row["project_id"]: {"id": row["project_id"], "name": row["project_name"]} for row in rows}
+            members = {row["member_id"] for row in rows if row["member_id"] is not None}
+            return {"project_teams": list(teams.values()), "team_member_count": len(members),
+                    "reporting_managers": []}
+        rows = conn.execute(
+            """SELECT p.id AS project_id, p.name AS project_name,
+                      u.id AS manager_id, u.name AS manager_name
+               FROM projects p JOIN project_members m ON m.project_id=p.id
+               LEFT JOIN users u ON u.id=p.created_by AND u.role='pm' AND u.deleted_at IS NULL
+               WHERE m.user_id=%s ORDER BY p.name""", (user_id,),
+        ).fetchall()
+        teams = [{"id": row["project_id"], "name": row["project_name"]} for row in rows]
+        managers = {row["manager_id"]: {"id": row["manager_id"], "name": row["manager_name"]}
+                    for row in rows if row["manager_id"] is not None}
+        return {"project_teams": teams, "team_member_count": None,
+                "reporting_managers": sorted(managers.values(), key=lambda manager: manager["name"])}
 
 
 def set_user_password(user_id: int, password_hash: str, expected_version: int):
@@ -483,10 +521,18 @@ def add_question(meeting_id: int, question: str):
 
 def get_meetings(user_id=None, role=None):
     with get_conn() as conn:
+        # The list only displays metadata; transcripts and minutes can be large.
+        columns = (
+            "meetings.id, meetings.title, meetings.created_at, "
+            "meetings.recording_storage_path, meetings.recording_filename, "
+            "meetings.recording_mime_type, meetings.recording_file_size"
+        )
         if role == "pm" or user_id is None:
-            return conn.execute("SELECT * FROM meetings ORDER BY created_at DESC").fetchall()
+            return conn.execute(
+                f"SELECT {columns} FROM meetings ORDER BY meetings.created_at DESC"
+            ).fetchall()
         return conn.execute(
-            """SELECT meetings.* FROM meetings
+            f"""SELECT {columns} FROM meetings
                WHERE meetings.created_by=%s OR EXISTS (
                  SELECT 1 FROM project_members
                  WHERE project_members.project_id=meetings.project_id
@@ -633,14 +679,17 @@ def get_action_items(meeting_id: int = None, approved_only: bool = False, owner_
         return conn.execute(query, params).fetchall()
 
 
-def get_overdue_items():
+def get_overdue_items(items=None):
     today = date.today().isoformat()
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM action_items WHERE approved=1 AND status != 'Completed'"
-        ).fetchall()
+    if items is None:
+        with get_conn() as conn:
+            items = conn.execute(
+                "SELECT * FROM action_items WHERE approved=1 AND status != 'Completed'"
+            ).fetchall()
     overdue = []
-    for row in rows:
+    for row in items:
+        if row["status"] == "Completed":
+            continue
         try:
             d = datetime.fromisoformat(row["deadline"]).date().isoformat()
             if d < today:

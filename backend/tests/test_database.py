@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import date, timedelta
 import sqlite3
 import tempfile
 import unittest
@@ -48,23 +49,41 @@ class DatabaseTests(unittest.TestCase):
 
     def test_postgres_connection_failure_never_opens_sqlite(self):
         with patch.object(db, "DATABASE_URL", "postgresql://example.invalid/postgres"):
-            with patch.object(db.psycopg, "connect", side_effect=psycopg.OperationalError("offline")):
+            with patch.object(db, "_pool", None), patch.object(db, "ConnectionPool") as pool_class:
+                pool_class.return_value.connection.side_effect = psycopg.OperationalError("offline")
                 with patch.object(db.sqlite3, "connect") as sqlite_connect:
                     with self.assertRaises(psycopg.OperationalError):
                         with db.get_conn():
                             self.fail("Connection must fail")
                     sqlite_connect.assert_not_called()
 
-    def test_postgres_uses_tls_and_closes_transaction_on_error(self):
+    def test_postgres_reuses_pool_and_rolls_back_on_error(self):
         with patch.object(db, "DATABASE_URL", "postgresql://example.invalid/postgres"):
-            with patch.object(db.psycopg, "connect") as connect:
+            with patch.object(db, "_pool", None), patch.object(db, "ConnectionPool") as pool_class:
+                pool = pool_class.return_value
+                with db.get_conn() as first:
+                    pass
                 with self.assertRaisesRegex(RuntimeError, "abort"):
                     with db.get_conn() as conn:
-                        self.assertIs(conn, connect.return_value.__enter__.return_value)
+                        self.assertIs(conn, first)
                         raise RuntimeError("abort")
-                self.assertEqual(connect.call_args.kwargs["sslmode"], "require")
-                self.assertEqual(connect.call_args.kwargs["connect_timeout"], 10)
-                self.assertIs(connect.return_value.__exit__.call_args.args[0], RuntimeError)
+                pool_class.assert_called_once()
+                self.assertEqual(pool.connection.call_count, 2)
+                self.assertEqual(pool_class.call_args.kwargs["kwargs"]["sslmode"], "require")
+                self.assertEqual(pool_class.call_args.kwargs["kwargs"]["connect_timeout"], 10)
+                self.assertIs(pool.connection.return_value.__exit__.call_args.args[0], RuntimeError)
+                db.close_pool()
+                pool.close.assert_called_once()
+
+    def test_overdue_items_can_use_already_loaded_action_items(self):
+        yesterday = (date.today() - timedelta(days=1)).isoformat()
+        rows = [
+            {"id": 1, "status": "Pending", "deadline": yesterday},
+            {"id": 2, "status": "Completed", "deadline": yesterday},
+            {"id": 3, "status": "Pending", "deadline": None},
+        ]
+        with patch.object(db, "get_conn", side_effect=AssertionError("Unexpected query")):
+            self.assertEqual(db.get_overdue_items(rows), [rows[0]])
 
     def test_invalid_database_url_does_not_select_sqlite(self):
         with patch.object(db, "DATABASE_URL", "https://example.invalid"):

@@ -16,6 +16,28 @@ function FollowupStatus({ followup }) {
   return <span className={`followup-status is-${state}`}><i />{label}</span>
 }
 
+async function loadManagerFollowups(token) {
+  try {
+    return await api.managerFollowups(token)
+  } catch (error) {
+    // Render and Vercel can deploy at different times. Keep the old API usable
+    // until the backend with the consolidated endpoint is live.
+    if (error.status !== 404) throw error
+    const { items } = await api.dashboard(token)
+    const histories = await Promise.all(items.map(async (item) => {
+      const history = await api.listFollowups(token, item.id)
+      return history.map((followup) => ({
+        ...followup,
+        task: item.task,
+        meeting_title: item.meeting_title,
+        employee_name: item.owner_name,
+        deadline: item.deadline,
+      }))
+    }))
+    return histories.flat().sort((a, b) => b.id - a.id)
+  }
+}
+
 export default function FollowUps() {
   const { token } = useAuth()
   const [followups, setFollowups] = useState([])
@@ -23,30 +45,16 @@ export default function FollowUps() {
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('all')
 
-  async function load() {
+  useEffect(() => {
+    let active = true
     setLoading(true)
     setError(null)
-    try {
-      const { items } = await api.dashboard(token)
-      const histories = await Promise.all(items.map(async (item) => {
-        const history = await api.listFollowups(token, item.id)
-        return history.map((followup) => ({
-          ...followup,
-          task: item.task,
-          meeting_title: item.meeting_title,
-          employee_name: item.owner_name,
-          deadline: item.deadline,
-        }))
-      }))
-      setFollowups(histories.flat().sort((a, b) => b.id - a.id))
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => { load() }, [token])
+    loadManagerFollowups(token)
+      .then((rows) => { if (active) setFollowups(rows) })
+      .catch((err) => { if (active) setError(err.message) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [token])
 
   const counts = useMemo(() => followups.reduce((summary, followup) => {
     summary[followupState(followup)] += 1

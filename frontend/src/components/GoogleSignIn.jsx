@@ -33,10 +33,10 @@ export function loadGoogleScript() {
   return googleScriptPromise
 }
 
-export default function GoogleSignIn({ role = 'employee', disabled, onBusyChange }) {
+export default function GoogleSignIn({ disabled, onBusyChange }) {
   const buttonRef = useRef(null)
-  const latest = useRef({ role, disabled, onBusyChange })
-  latest.current = { role, disabled, onBusyChange }
+  const latest = useRef({ disabled, onBusyChange })
+  latest.current = { disabled, onBusyChange }
   const busyRef = useRef(false)
   const mountedRef = useRef(false)
   const [status, setStatus] = useState('loading')
@@ -103,7 +103,7 @@ export default function GoogleSignIn({ role = 'employee', disabled, onBusyChange
               return
             }
             setPendingCredential(null)
-            signIn({ credential: response.credential, nonce, role: latest.current.role })
+            signIn({ credential: response.credential, nonce })
           },
         })
         google.renderButton(container, {

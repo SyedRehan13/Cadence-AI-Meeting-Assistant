@@ -1,4 +1,4 @@
-const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const API_URL = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '')
 const sessionUpdates = new Map()
 
 function sessionExpired(token, force = false) {
@@ -108,6 +108,7 @@ export const api = {
   editActionItem: (token, id, body) => request(`/action-items/${id}`, { method: 'PATCH', body, token }),
   approveActionItem: (token, id) => request(`/action-items/${id}/approve`, { method: 'POST', token }),
   listFollowups: (token, id) => request(`/action-items/${id}/followups`, { token }),
+  managerFollowups: (token) => request('/action-items/followups', { token }),
   generateActionFollowup: (token, id, followup_type) =>
     request(`/action-items/${id}/followups`, { method: 'POST', body: { followup_type }, token }),
   saveFollowup: (token, id, followup_type, message) =>

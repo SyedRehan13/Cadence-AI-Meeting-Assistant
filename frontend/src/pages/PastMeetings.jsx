@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import MeetingMinutes, { MeetingMinutesEditor } from '../components/MeetingMinutes.jsx'
+import PageSkeleton, { SkeletonBlock } from '../components/PageSkeleton.jsx'
 import './PastMeetings.css'
 
 function MeetingIcon({ name }) {
@@ -130,7 +131,7 @@ export default function PastMeetings() {
 
       {error && <div className="past-meetings-alert" role="alert">{error}</div>}
       {notice && <p className="past-meeting-notice" role="status">{notice}</p>}
-      {loading ? <div className="past-meetings-state">Loading your meetings...</div> : meetings.length === 0 ? (
+      {loading ? <PageSkeleton variant="meetings" compact label="Loading your meetings" /> : meetings.length === 0 ? (
         <div className="past-meetings-empty"><span><MeetingIcon name="calendar" /></span><h2>No past meetings yet</h2><p>Your analyzed recordings will appear here.</p></div>
       ) : (
         <div className="past-meetings-layout">
@@ -147,7 +148,11 @@ export default function PastMeetings() {
           </section>
 
           <section className="past-meeting-detail" aria-live="polite">
-            {selected ? <>
+            {openingId ? <div className="past-meeting-detail-skeleton" role="status" aria-label="Opening meeting">
+              <SkeletonBlock className="past-meeting-skeleton-title" />
+              <SkeletonBlock /><SkeletonBlock className="past-meeting-skeleton-short" />
+              <SkeletonBlock className="past-meeting-skeleton-player" />
+            </div> : selected ? <>
               <div className="past-meeting-detail-heading"><div><p className="past-meetings-eyebrow">MEETING RECORDING</p><h2>{selected.title}</h2><small>{dateLabel(selected.created_at)}{selected.recording_filename ? ` · ${selected.recording_filename}` : ''}</small></div><button type="button" className="past-meeting-close" disabled={saving || Boolean(openingId)} onClick={() => { if (draft && !window.confirm('Discard your unsaved meeting edits?')) return; setSelected(null); setDraft(null); setConfirmDelete(false) }} aria-label="Close meeting details"><MeetingIcon name="close" /></button></div>
               {user?.role === 'pm' && <div className="past-meeting-management">
                 {!draft && !confirmDelete && <div className="past-meeting-edit-actions">

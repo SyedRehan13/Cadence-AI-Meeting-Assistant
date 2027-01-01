@@ -680,6 +680,21 @@ def get_followups(action_item_id: int):
         ).fetchall()
 
 
+def get_manager_followups():
+    """Return the follow-ups shown on a manager's overview in one database request."""
+    with get_conn() as conn:
+        return conn.execute(
+            """SELECT followups.*, action_items.task, action_items.deadline,
+                      action_items.owner_name AS employee_name,
+                      meetings.title AS meeting_title
+               FROM followups
+               JOIN action_items ON action_items.id = followups.action_item_id
+               LEFT JOIN meetings ON meetings.id = action_items.meeting_id
+               WHERE action_items.approved=1
+               ORDER BY followups.id DESC"""
+        ).fetchall()
+
+
 def add_followup(action_item_id: int, followup_type: str, message: str, created_by: int, recipient_user_id: int) -> int:
     with get_conn() as conn:
         cur = conn.execute(

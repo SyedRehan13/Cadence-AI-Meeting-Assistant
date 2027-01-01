@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../context/AuthContext.jsx'
 import AccountActionDialog from '../components/AccountActionDialog.jsx'
+import PageSkeleton from '../components/PageSkeleton.jsx'
 import './Account.css'
 
 function AccountIcon({ name }) {
@@ -114,7 +115,7 @@ export default function Account() {
         <header className="account-heading"><p className="account-eyebrow"><span />YOUR SPACE</p><h1>My account</h1><p>Your profile, your team, and the ways you sign in.</p></header>
         {error && <div className="account-alert is-error" role="alert">{error}</div>}
         {notice && <div className="account-alert is-success" role="status"><AccountIcon name="check" />{notice}</div>}
-        {loading ? <div className="account-loading" role="status">Loading your account...</div> : !profile ? (
+        {loading ? <PageSkeleton variant="account" compact label="Loading your account" /> : !profile ? (
           <button type="button" className="account-save" onClick={() => { loadedToken.current = null; setError(null); setLoading(true); setRetry((value) => value + 1) }}>Try again</button>
         ) : (
           <div className="account-grid">
